@@ -387,8 +387,17 @@ def render_regional_events(events) -> None:
     rows = []
     for event in recent:
         timestamp = event.timestamp.strftime("%H:%M:%S UTC")
-        duration = f"{event.duration_seconds:.0f}s" if event.duration_seconds is not None else "—"
-        rows.append(f"{timestamp} · {escape(event.mmsi)} · {escape(event.event_type)} · {escape(event.region_label)} · {duration}")
+        duration = (
+            f"{event.duration_seconds:.0f}s"
+            if event.duration_seconds is not None
+            else "—"
+        )
+        subject = escape(event.mmsi) if event.mmsi else "ENV"
+        rows.append(
+            f"{timestamp} · {subject} · "
+            f"{escape(str(event.event_type))} · "
+            f"{escape(str(event.region_label))} · {duration}"
+        )
     st.code("\n".join(rows), language=None)
 
 def render_intelligence_status(items: list[tuple[str, str]]) -> None:
