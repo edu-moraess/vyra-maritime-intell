@@ -42,3 +42,22 @@ def test_provider_reset_keeps_no_observation_state():
     assert not hasattr(provider, "_observations")
     assert provider.status.messages_received == 0
     assert provider.status.state == "DISCONNECTED"
+
+
+def test_subscription_confirmation_is_logged_and_not_parsed_as_observation(caplog):
+    provider = AISStreamProvider(
+        api_key="key",
+        bbox=[[[25.0, -81.0], [26.0, -80.0]]],
+    )
+
+    frame = (
+        '{"MessageType":"SubscriptionConfirmation",'
+        '"CompressionEnabled":true}'
+    )
+
+    with caplog.at_level("INFO", logger="src.ingestion.aisstream"):
+        result = provider._parse_frame(frame)
+
+    assert result is None
+    assert "SubscriptionConfirmation received" in caplog.text
+    assert "compression_enabled=True" in caplog.text

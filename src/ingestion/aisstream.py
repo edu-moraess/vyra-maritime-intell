@@ -191,7 +191,9 @@ class AISStreamProvider(AISProvider):
                 break
             socket = None
             socket_opened_at: float | None = None
+            phase = "websocket_handshake"
             try:
+                LOGGER.info("AISStream phase=%s", phase)
                 socket = websocket.create_connection(
                     STREAM_URL,
                     timeout=8,
@@ -199,6 +201,8 @@ class AISStreamProvider(AISProvider):
                     compression="deflate",
                 )
                 opened = True
+                phase = "subscription_send"
+                LOGGER.info("AISStream phase=%s", phase)
                 socket_opened_at = time.monotonic()
                 connected_at = datetime.now(timezone.utc)
                 if self._reconnect_attempts:
@@ -208,6 +212,8 @@ class AISStreamProvider(AISProvider):
                 self._reason = "Subscription sent; waiting for AIS messages."
                 self._websocket_status = "OPEN"
                 socket.send(json.dumps(self._subscription()))
+                phase = "awaiting_subscription_confirmation_or_ais"
+                LOGGER.info("AISStream phase=%s", phase)
                 messages_at_socket_start = self._messages_received
                 while not stop_event.is_set() and (effective_limit == 0 or (self._messages_received - messages_at_socket_start) < effective_limit):
                     if deadline is not None and time.monotonic() >= deadline:
@@ -226,6 +232,9 @@ class AISStreamProvider(AISProvider):
                     if observation is None:
                         continue
                     self._record(observation)
+                    if phase != "ais_data_received":
+                        phase = "ais_data_received"
+                        LOGGER.info("AISStream phase=%s", phase)
                     yield observation
             except Exception as exc:
                 self._websocket_status = "CLOSED"
@@ -234,7 +243,16 @@ class AISStreamProvider(AISProvider):
                 self._last_error = self._reason
                 self._last_disconnect_at = datetime.now(timezone.utc)
                 self._reconnect_attempts += 1
-                LOGGER.warning("AISStream connection ended: %s", self._reason)
+                status_code = getattr(exc, "status_code", None)
+                if status_code is None:
+                    status_code = getattr(exc, "status", None)
+                LOGGER.warning(
+                    "AISStream connection ended: phase=%s exception=%s status_code=%s reason=%s",
+                    phase,
+                    exc.__class__.__name__,
+                    status_code,
+                    self._reason,
+                )
                 if socket_opened_at is not None and time.monotonic() - socket_opened_at >= 60.0:
                     backoff = 1.0
                 if stop_event.is_set() or (deadline is not None and time.monotonic() >= deadline):
@@ -282,7 +300,18 @@ class AISStreamProvider(AISProvider):
         except (UnicodeDecodeError, json.JSONDecodeError, TypeError):
             self._parse_errors += 1
             return None
-        if not isinstance(payload, dict) or payload.get("MessageType") != "PositionReport":
+        if not isinstance(payload, dict):
+            self._non_position_frames += 1
+            return None
+        message_type = payload.get("MessageType")
+        if message_type == "SubscriptionConfirmation":
+            LOGGER.info(
+                "AISStream SubscriptionConfirmation received; compression_enabled=%s",
+                payload.get("CompressionEnabled"),
+            )
+            self._non_position_frames += 1
+            return None
+        if message_type != "PositionReport":
             self._non_position_frames += 1
             return None
         self._position_reports_received += 1
